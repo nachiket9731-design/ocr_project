@@ -377,19 +377,24 @@ def read_checkbox(filled_img: np.ndarray,
     Returns:
         "Yes", "No", "Yes, No" (if double-marked), or "" if neither is clearly ticked.
     """
+    margin = 10
+
     def get_clean_ink(bbox):
         x1, y1, x2, y2 = bbox
-        f_crop = filled_img[y1+6:y2-6, x1+6:x2-6]
+        f_crop = filled_img[y1+margin:y2-margin, x1+margin:x2-margin]
         if f_crop.size == 0:
             return 0
 
         f_gray = cv2.cvtColor(f_crop, cv2.COLOR_BGR2GRAY)
         if tmpl_img is not None:
-            t_crop = tmpl_img[y1+6:y2-6, x1+6:x2-6]
+            t_crop = tmpl_img[y1+margin:y2-margin, x1+margin:x2-margin]
             if t_crop.size > 0:
                 t_gray = cv2.cvtColor(t_crop, cv2.COLOR_BGR2GRAY)
-                diff = cv2.absdiff(f_gray, t_gray)
-                _, diff_bin = cv2.threshold(diff, 35, 255, cv2.THRESH_BINARY)
+                # Expand dark template borders slightly so scan alignment jitter doesn't leak
+                t_min = cv2.erode(t_gray, np.ones((5, 5), np.uint8))
+                # Count only pixels significantly darker than the template (new pen ink)
+                diff = np.clip(t_min.astype(np.int16) - f_gray.astype(np.int16), 0, 255).astype(np.uint8)
+                _, diff_bin = cv2.threshold(diff, 45, 255, cv2.THRESH_BINARY)
                 kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
                 diff_clean = cv2.morphologyEx(diff_bin, cv2.MORPH_OPEN, kernel)
                 return int(np.sum(diff_clean > 0))
@@ -400,11 +405,11 @@ def read_checkbox(filled_img: np.ndarray,
     han_score = get_clean_ink(han_bbox)
     na_score  = get_clean_ink(na_bbox)
 
-    if han_score < 150 and na_score < 150:
+    if han_score < 15 and na_score < 15:
         return ""  # neither checkbox ticked
 
     # Genuine double mark: both boxes have heavy deliberate ink with minimal disparity
-    if han_score >= 380 and na_score >= 380 and abs(han_score - na_score) < 40:
+    if han_score >= 60 and na_score >= 60 and abs(han_score - na_score) < 20:
         return "Yes, No"
 
     if han_score > na_score:
